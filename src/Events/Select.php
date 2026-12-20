@@ -179,6 +179,20 @@ final class Select implements EventInterface
     {
         if (isset($this->eventTimer[$timerId])) {
             unset($this->eventTimer[$timerId]);
+            // A deleted timer stays in the heap until it would have run. Rebuild the heap once such
+            // entries outnumber the live ones, or timers that are added and deleted long before they
+            // are due (a timeout per request, say) pile up by the hundred thousand.
+            if ($this->scheduler->count() > 2 * count($this->eventTimer) + 1024) {
+                $scheduler = new SplPriorityQueue();
+                $scheduler->setExtractFlags(SplPriorityQueue::EXTR_BOTH);
+                while (!$this->scheduler->isEmpty()) {
+                    $item = $this->scheduler->extract();
+                    if (isset($this->eventTimer[$item['data']])) {
+                        $scheduler->insert($item['data'], $item['priority']);
+                    }
+                }
+                $this->scheduler = $scheduler;
+            }
             return true;
         }
         return false;

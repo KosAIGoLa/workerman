@@ -885,6 +885,14 @@ class Worker
                 if (posix_getuid() !== 0 && $worker->user !== static::getCurrentUser()) {
                     static::log('Warning: You must have the root privileges to change uid and gid.');
                 }
+                // As root a worker that cannot switch user would keep serving with full privileges, so
+                // refuse to start rather than find out in every forked child.
+                if (posix_getuid() === 0 && !posix_getpwnam($worker->user)) {
+                    throw new RuntimeException("User $worker->user of worker[$worker->name] not exists");
+                }
+                if (posix_getuid() === 0 && $worker->group && !posix_getgrnam($worker->group)) {
+                    throw new RuntimeException("Group $worker->group of worker[$worker->name] not exists");
+                }
             }
 
             // Socket name.
@@ -1825,11 +1833,28 @@ class Worker
      */
     public function setUserAndGroup(): void
     {
+        if ($this->changeUserAndGroup() || posix_getuid() !== 0) {
+            return;
+        }
+        // Still root although another user was asked for: running the application now would give every
+        // request full privileges. The pause keeps the master from forking replacements in a tight loop.
+        static::log("worker[$this->name] exits because it is still root after failing to switch to user $this->user");
+        sleep(1);
+        exit(250);
+    }
+
+    /**
+     * Switch to the configured unix user and group.
+     *
+     * @return bool false when the process could not be switched
+     */
+    protected function changeUserAndGroup(): bool
+    {
         // Get uid.
         $userInfo = posix_getpwnam($this->user);
         if (!$userInfo) {
             static::log("Warning: User $this->user not exists");
-            return;
+            return false;
         }
         $uid = $userInfo['uid'];
         // Get gid.
@@ -1837,7 +1862,7 @@ class Worker
             $groupInfo = posix_getgrnam($this->group);
             if (!$groupInfo) {
                 static::log("Warning: Group $this->group not exists");
-                return;
+                return false;
             }
             $gid = $groupInfo['gid'];
         } else {
@@ -1848,8 +1873,10 @@ class Worker
         if ($uid !== posix_getuid() || $gid !== posix_getgid()) {
             if (!posix_setgid($gid) || !posix_initgroups($userInfo['name'], $gid) || !posix_setuid($uid)) {
                 static::log("Warning: change gid or uid fail.");
+                return false;
             }
         }
+        return true;
     }
 
     /**

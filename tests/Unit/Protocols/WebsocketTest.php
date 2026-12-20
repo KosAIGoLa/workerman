@@ -96,6 +96,22 @@ function wsTestMockWebSocketConnectionForInput(): TcpConnection
     return $c;
 }
 
+it('decode unmasks frames of every length class, across unmask chunk boundaries', function (int $length) {
+    $connection = wsTestMockWebSocketConnection();
+    $connection->maxPackageSize = 10 * 1024 * 1024;
+    // Not random: every byte position gets a distinct neighbourhood, so a shifted mask cannot go unnoticed.
+    $plaintext = substr(str_repeat('0123456789abcdefghijklmnopqrstuvwxyz', intdiv($length, 36) + 1), 0, $length);
+    $maskKey = "\x37\x69\x1a\x5a";
+    $head = match (true) {
+        $length <= 125 => chr($length | 0x80),
+        $length <= 65535 => chr(126 | 0x80) . pack('n', $length),
+        default => chr(127 | 0x80) . pack('J', $length),
+    };
+    $frame = Websocket::BINARY_TYPE_ARRAYBUFFER . $head . $maskKey . wsTestMask($plaintext, $maskKey);
+
+    expect(Websocket::decode($frame, $connection) === $plaintext)->toBeTrue();
+})->with([0, 1, 3, 125, 126, 65535, 65536, 65537, 65539, 200001]);
+
 it('decode decodes masked text frame', function () {
     $connection = wsTestMockWebSocketConnection();
     $plaintext = 'Hello, WebSocket!';

@@ -25,12 +25,10 @@ use Workerman\Worker;
 use function base64_encode;
 use function bin2hex;
 use function explode;
-use function floor;
 use function ord;
 use function pack;
 use function preg_match;
 use function sha1;
-use function str_repeat;
 use function strlen;
 use function strpos;
 use function substr;
@@ -303,9 +301,8 @@ class Ws
         };
 
         $frame = $connection->websocketType . $head . $maskKey;
-        // append payload to frame:
-        $maskKey = str_repeat($maskKey, (int)floor($length / 4)) . substr($maskKey, 0, $length % 4);
-        $frame .= $payload ^ $maskKey;
+        // The masking key is all zero, so the masked payload is the payload itself.
+        $frame .= $payload;
         if ($connection->context->handshakeStep === 1) {
             // If buffer has already full then discard the current package.
             if (strlen($connection->context->tmpWebsocketData) > $connection->maxSendBufferSize) {

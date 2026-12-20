@@ -425,7 +425,13 @@ class Http
                 $response->withStatus(206);
             }
             if ($bodyLen < 2 * 1024 * 1024) {
-                $connection->send($response . file_get_contents($file, false, null, $offset, $bodyLen), true);
+                if ($bodyLen < 262144) {
+                    $connection->send($response . file_get_contents($file, false, null, $offset, $bodyLen), true);
+                    return '';
+                }
+                // From here on joining head and body into one string costs more than a second write.
+                $connection->send((string)$response, true);
+                $connection->send((string)file_get_contents($file, false, null, $offset, $bodyLen), true);
                 return '';
             }
             $handler = fopen($file, 'r');

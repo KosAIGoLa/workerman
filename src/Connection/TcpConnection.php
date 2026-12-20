@@ -340,6 +340,20 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
     protected string $sendBuffer = '';
 
     /**
+     * Number of bytes at the start of $sendBuffer that are already written. Advancing this instead of
+     * cutting the buffer after every partial write avoids copying the whole remainder each time.
+     * Always 0 when $sendBuffer is empty.
+     *
+     * @var int
+     */
+    protected int $sendBufferOffset = 0;
+
+    /**
+     * Max bytes handed to fwrite() per write event.
+     */
+    protected const WRITE_CHUNK_SIZE = 1048576;
+
+    /**
      * Receive buffer.
      *
      * @var string
@@ -510,7 +524,8 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
             }
             // Send only part of the data.
             if ($len > 0) {
-                $this->sendBuffer = substr($sendBuffer, $len);
+                $this->sendBuffer = $sendBuffer;
+                $this->sendBufferOffset = $len;
                 $this->bytesWritten += $len;
             } else {
                 // Connection closed?
@@ -539,6 +554,12 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
             return false;
         }
 
+        // Drop the written prefix once it is at least half of the buffer, so it cannot grow without bound
+        // on a connection that is appended to before it ever drains.
+        if ($this->sendBufferOffset * 2 >= strlen($this->sendBuffer)) {
+            $this->sendBuffer = substr($this->sendBuffer, $this->sendBufferOffset);
+            $this->sendBufferOffset = 0;
+        }
         $this->sendBuffer .= $sendBuffer;
         // Check if send buffer is full.
         $this->checkBufferWillFull();
@@ -632,7 +653,7 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
      */
     public function getSendBufferQueueSize(): int
     {
-        return strlen($this->sendBuffer);
+        return strlen($this->sendBuffer) - $this->sendBufferOffset;
     }
 
     /**
@@ -848,17 +869,20 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
     public function baseWrite(): void
     {
         $len = 0;
+        $pending = strlen($this->sendBuffer) - $this->sendBufferOffset;
         try {
-            // Always retry with the whole buffer. OpenSSL must be given at least the length of the
-            // record it could not flush last time (otherwise SSL_R_BAD_LENGTH kills the session), and
-            // send() may already have queued a partially written 16KB record.
-            $len = @fwrite($this->socket, $this->sendBuffer);
+            // Always retry from the same offset with everything pending, up to WRITE_CHUNK_SIZE. OpenSSL must
+            // be given at least the length of the record it could not flush last time (otherwise
+            // SSL_R_BAD_LENGTH kills the session), and send() may already have queued a partially written
+            // 16KB record. The chunk is far larger than a record and never shrinks for a given offset.
+            $len = @fwrite($this->socket, substr($this->sendBuffer, $this->sendBufferOffset, static::WRITE_CHUNK_SIZE));
         } catch (Throwable) {
         }
-        if ($len === strlen($this->sendBuffer)) {
+        if ($len === $pending) {
             $this->bytesWritten += $len;
             $this->eventLoop->offWritable($this->socket);
             $this->sendBuffer = '';
+            $this->sendBufferOffset = 0;
             // Try to emit onBufferDrain callback when send buffer becomes empty.
             if ($this->onBufferDrain) {
                 try {
@@ -880,7 +904,7 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
         }
         if ($len > 0) {
             $this->bytesWritten += $len;
-            $this->sendBuffer = substr($this->sendBuffer, $len);
+            $this->sendBufferOffset += $len;
             return;
         }
         // fwrite() returns 0 when the socket would block (e.g. SSL_ERROR_WANT_WRITE while the
@@ -1159,7 +1183,7 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
      */
     protected function checkBufferWillFull(): void
     {
-        if ($this->onBufferFull && $this->maxSendBufferSize <= strlen($this->sendBuffer)) {
+        if ($this->onBufferFull && $this->maxSendBufferSize <= strlen($this->sendBuffer) - $this->sendBufferOffset) {
             try {
                 ($this->onBufferFull)($this);
             } catch (Throwable $e) {
@@ -1176,7 +1200,7 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
     protected function bufferIsFull(): bool
     {
         // Buffer has been marked as full but still has data to send then the packet is discarded.
-        if ($this->maxSendBufferSize <= strlen($this->sendBuffer)) {
+        if ($this->maxSendBufferSize <= strlen($this->sendBuffer) - $this->sendBufferOffset) {
             if ($this->onError) {
                 try {
                     ($this->onError)($this, static::SEND_FAIL, 'send buffer full and drop package');
@@ -1243,6 +1267,7 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
             }
         }
         $this->sendBuffer = $this->recvBuffer = '';
+        $this->sendBufferOffset = 0;
         $this->currentPackageLength = 0;
         $this->isPaused = $this->sslHandshakeCompleted = false;
         $this->endWriteShutdown = false;

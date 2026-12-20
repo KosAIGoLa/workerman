@@ -410,41 +410,33 @@ class AsyncTcpConnection extends TcpConnection
 
         // Check socket state.
         if ($address = stream_socket_get_name($this->socket, true)) {
-            // Proxy
+            // Proxy. Every reply is checked: a refusal that goes unnoticed would leave the connection marked as
+            // established, with the application's data sent to the proxy instead of the remote host.
             if ($this->proxySocks5) {
-                if ($this->proxySocks5Username !== '' || $this->proxySocks5Password !== '') {
-                    fwrite($this->socket, chr(5) . chr(2) . chr(0) . chr(2));
-                    $response = fread($this->socket, 512);
-                    if (!$response || ord($response[1]) !== 2) {
-                        $this->emitError(static::CONNECT_FAIL, 'SOCKS5 authentication method negotiation failed');
-                        if ($this->status === self::STATUS_CLOSING) {
-                            $this->destroy();
-                        }
-                        if ($this->status === self::STATUS_CLOSED) {
-                            $this->onConnect = null;
-                        }
-                        return;
-                    }
+                $withAuth = $this->proxySocks5Username !== '' || $this->proxySocks5Password !== '';
+                fwrite($this->socket, $withAuth ? "\x05\x02\x00\x02" : "\x05\x01\x00");
+                $method = (string)fread($this->socket, 512);
+                // "\x05\x00" selects no authentication, "\x05\x02" username/password (RFC 1928).
+                if ($method !== "\x05\x00" && !($withAuth && $method === "\x05\x02")) {
+                    $this->proxyFailed('SOCKS5 authentication method negotiation failed');
+                    return;
+                }
+                if ($method === "\x05\x02") {
                     $user = $this->proxySocks5Username;
                     $pass = $this->proxySocks5Password;
                     fwrite($this->socket, chr(1) . chr(strlen($user)) . $user . chr(strlen($pass)) . $pass);
-                    $authResponse = fread($this->socket, 512);
-                    if (!$authResponse || ord($authResponse[1]) !== 0) {
-                        $this->emitError(static::CONNECT_FAIL, 'SOCKS5 authentication failed');
-                        if ($this->status === self::STATUS_CLOSING) {
-                            $this->destroy();
-                        }
-                        if ($this->status === self::STATUS_CLOSED) {
-                            $this->onConnect = null;
-                        }
+                    $authResponse = (string)fread($this->socket, 512);
+                    if (($authResponse[1] ?? '') !== "\x00") {
+                        $this->proxyFailed('SOCKS5 authentication failed');
                         return;
                     }
-                } else {
-                    fwrite($this->socket, chr(5) . chr(1) . chr(0));
-                    fread($this->socket, 512);
                 }
                 fwrite($this->socket, chr(5) . chr(1) . chr(0) . chr(3) . chr(strlen($this->remoteHost)) . $this->remoteHost . pack("n", $this->remotePort));
-                fread($this->socket, 512);
+                $reply = (string)fread($this->socket, 512);
+                if (($reply[0] ?? '') !== "\x05" || ($reply[1] ?? '') !== "\x00") {
+                    $this->proxyFailed('SOCKS5 connect failed' . (isset($reply[1]) ? ': reply code ' . ord($reply[1]) : ''));
+                    return;
+                }
             } elseif ($this->proxyHttp) {
                 $str = "CONNECT $this->remoteHost:$this->remotePort HTTP/1.1\r\n";
                 $str .= "Host: $this->remoteHost:$this->remotePort\r\n";
@@ -453,19 +445,15 @@ class AsyncTcpConnection extends TcpConnection
                 }
                 $str .= "Proxy-Connection: keep-alive\r\n\r\n";
                 fwrite($this->socket, $str);
-                $proxyResponse = fread($this->socket, 512);
-                if ($proxyResponse && preg_match('/^HTTP\/\d\.\d\s+(\d{3})(?:\s+([^\r\n]+))?/i', $proxyResponse, $match)) {
-                    if ((int)$match[1] !== 200) {
-                        $reason = $match[2] ?? 'Proxy CONNECT failed';
-                        $this->emitError(static::CONNECT_FAIL, "Proxy CONNECT failed: {$match[1]} $reason");
-                        if ($this->status === self::STATUS_CLOSING) {
-                            $this->destroy();
-                        }
-                        if ($this->status === self::STATUS_CLOSED) {
-                            $this->onConnect = null;
-                        }
-                        return;
-                    }
+                $proxyResponse = (string)fread($this->socket, 512);
+                if (!preg_match('/^HTTP\/\d\.\d\s+(\d{3})(?:\s+([^\r\n]+))?/i', $proxyResponse, $match)) {
+                    $this->proxyFailed('Proxy CONNECT failed: invalid response');
+                    return;
+                }
+                if ((int)$match[1] !== 200) {
+                    $reason = $match[2] ?? 'Proxy CONNECT failed';
+                    $this->proxyFailed("Proxy CONNECT failed: {$match[1]} $reason");
+                    return;
                 }
             }
             if (!is_resource($this->socket)) {
@@ -519,6 +507,23 @@ class AsyncTcpConnection extends TcpConnection
             if ($this->status === self::STATUS_CLOSED) {
                 $this->onConnect = null;
             }
+        }
+    }
+
+    /**
+     * Report a failed proxy negotiation and tear the connection down.
+     *
+     * @param string $message
+     * @return void
+     */
+    private function proxyFailed(string $message): void
+    {
+        $this->emitError(static::CONNECT_FAIL, $message);
+        if ($this->status === self::STATUS_CLOSING) {
+            $this->destroy();
+        }
+        if ($this->status === self::STATUS_CLOSED) {
+            $this->onConnect = null;
         }
     }
 

@@ -78,4 +78,9 @@ it('drops a datagram whose frame length is invalid instead of delivering part of
     'length 0' => ["\0\0\0\0junk"],
     'length 2' => ["\0\0\0\2junk"],
     'length 3' => ["\0\0\0\3junk"],
+    'length beyond the datagram' => [pack('N', 100) . 'short'],
 ])->skipOnWindows();
+
+it('delivers the complete frames of a datagram and drops the one cut short behind them', function () {
+    expect(udpFrameFeatureExchange(pack('N', 5) . 'a' . pack('N', 100) . 'short', 0))->toBe([pack('N', 15) . 'received: a']);
+})->skipOnWindows();

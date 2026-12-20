@@ -160,9 +160,22 @@ it('keeps the connection and its buffer when a queued write would block', functi
     expect($result)->toBeNull()
         ->and($event->writeEvents)->toHaveKey((int)$accepted);
 
-    // fwrite() returns 0 here (SSL_ERROR_WANT_WRITE / EAGAIN): back-pressure, not a dead connection.
+    // A short write does not mean the next one blocks: the kernel goes on moving data into the peer's receive
+    // buffer, so a retry may still write some or all of the queue. Retry, topping the queue up when it drains,
+    // until a retry writes nothing. That one is fwrite() returning 0 (SSL_ERROR_WANT_WRITE / EAGAIN):
+    // back-pressure, not a dead connection.
     [, $onWritable] = $event->writeEvents[(int)$accepted];
-    $onWritable($accepted);
+    do {
+        $queued = $connection->getSendBufferQueueSize();
+        if ($queued === 0) {
+            // Drained, and the next chunk may go straight through as well: nothing was retried yet.
+            $connection->send($chunk, true);
+            $sent += strlen($chunk);
+            $queued = -1;
+            continue;
+        }
+        $onWritable($accepted);
+    } while ($connection->getSendBufferQueueSize() !== $queued && $sent < 256 * 1024 * 1024);
 
     expect($closed)->toBeFalse()
         ->and($connection->getStatus(false))->toBe('ESTABLISHED')

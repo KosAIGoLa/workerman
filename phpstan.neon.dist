@@ -5,7 +5,6 @@ parameters:
 		- tests
 	excludePaths:
 	    - src/Events/Swow.php
-	    - src/Events/Poll.php
 	ignoreErrors:
 	    - path: src/Events/Fiber.php
 	      messages:

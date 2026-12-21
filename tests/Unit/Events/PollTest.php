@@ -2,8 +2,6 @@
 
 use Workerman\Events\Poll;
 
-$skip = !class_exists(\Io\Poll\Context::class);
-
 it('dispatches read, write and timer events', function () {
     $loop = new Poll();
     [$a, $b] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
@@ -30,7 +28,7 @@ it('dispatches read, write and timer events', function () {
     $loop->run();
 
     expect($log)->toBe(['write', 'read:ping', 'read:pong', 'timer']);
-})->skip($skip, 'Io\Poll needs PHP 8.6+');
+});
 
 it('reports a closed peer to the read listener and stops after offReadable', function () {
     $loop = new Poll();
@@ -48,4 +46,4 @@ it('reports a closed peer to the read listener and stops after offReadable', fun
     $loop->run();
 
     expect($calls)->toBe(1);
-})->skip($skip, 'Io\Poll needs PHP 8.6+');
+});

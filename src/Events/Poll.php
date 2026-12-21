@@ -25,7 +25,8 @@ use Time\Duration;
 use function max;
 
 /**
- * Io\Poll eventloop (PHP 8.6+): epoll/kqueue from PHP core.
+ * Io\Poll eventloop: epoll/kqueue from PHP core on PHP 8.6+, the symfony/polyfill-io-poll
+ * fallback over stream_select() below (same 1024 connections limit as Select).
  * Timers and signals are the ones of Select, only the waiting for streams differs.
  */
 final class Poll extends Select

@@ -831,8 +831,9 @@ class Worker
 
         static::$eventLoopClass = match (true) {
             extension_loaded('event') => Event::class,
-            // Built into PHP 8.6+: epoll/kqueue without the 1024 connections limit of select.
-            class_exists(\Io\Poll\Context::class) => Poll::class,
+            // Built into PHP 8.6+: epoll/kqueue without the 1024 connections limit of select. Below 8.6 Io\Poll
+            // is a polyfill over stream_select(), so Select stays the default there.
+            PHP_VERSION_ID >= 80600 => Poll::class,
             default => Select::class,
         };
     }

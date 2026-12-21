@@ -470,6 +470,7 @@ class Http
                     if ($remainSize <= 0) {
                         fclose($handler);
                         $connection->onBufferDrain = null;
+                        $connection->context->streamSending = false;
                         return;
                     }
                     $size = min($remainSize, $size);

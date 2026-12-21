@@ -112,3 +112,15 @@ it('tests http connection', function () {
         ->and($response->getBody()->getContents())
         ->toBe('404 not found');
 });
+
+it('sends a whole streamed file when the connection is closed after it', function (string $path, int $offset, int $length) {
+    // The timeout turns a connection that is never closed into a failure instead of a hang.
+    $client = new Client(['base_uri' => 'http://127.0.0.1:8080', 'http_errors' => false, 'timeout' => 10]);
+    $body = $client->get($path)->getBody()->getContents();
+    expect(strlen($body))->toBe($length)
+        ->and(md5($body))->toBe(md5(substr(str_repeat('0123456789abcdef', 512 * 1024), $offset, $length)));
+})->with([
+    ['/bigfile-close', 0, 8 * 1024 * 1024],
+    ['/bigfile-end', 0, 8 * 1024 * 1024],
+    ['/bigfile-range-close', 1, 3 * 1024 * 1024],
+]);

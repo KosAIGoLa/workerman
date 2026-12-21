@@ -30,6 +30,7 @@ use Workerman\Coroutine\Context;
 use Workerman\Events\Event;
 use Workerman\Events\EventInterface;
 use Workerman\Events\Fiber;
+use Workerman\Events\Poll;
 use Workerman\Events\Select;
 use Workerman\Events\Swoole;
 use Workerman\Events\Swow;
@@ -830,6 +831,8 @@ class Worker
 
         static::$eventLoopClass = match (true) {
             extension_loaded('event') => Event::class,
+            // Built into PHP 8.6+: epoll/kqueue without the 1024 connections limit of select.
+            class_exists(\Io\Poll\Context::class) => Poll::class,
             default => Select::class,
         };
     }

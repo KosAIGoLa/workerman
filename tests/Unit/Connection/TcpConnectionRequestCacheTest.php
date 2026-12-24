@@ -347,6 +347,31 @@ it('reuses a cached HTTP request without sharing the object between connections'
     }
 });
 
+it('does not cache what a handler wrote into the request', function () {
+    $packet = requestCacheGet('/handler-state');
+    [$firstConnection, $firstClient, $firstAccepted, $firstServer] = requestCacheConnection();
+    [$secondConnection, $secondClient, $secondAccepted, $secondServer] = requestCacheConnection();
+    try {
+        $seen = [];
+        // What framework request classes do in middleware: rewrite the parsed data of the request.
+        $handler = function (TcpConnection $connection, Request $request) use (&$seen): void {
+            $seen[] = $request->header('x-user');
+            (fn () => $this->data['headers']['x-user'] = 'first')->call($request);
+        };
+        $firstConnection->protocol = $secondConnection->protocol = RequestCacheHttpA::class;
+        $firstConnection->onMessage = $secondConnection->onMessage = $handler;
+
+        requestCachePush($firstConnection, $firstClient, $firstAccepted, $packet);
+        requestCachePush($secondConnection, $secondClient, $secondAccepted, $packet);
+        requestCachePush($secondConnection, $secondClient, $secondAccepted, $packet);
+
+        expect($seen)->toBe([null, null, null]);
+    } finally {
+        requestCacheClose($firstConnection, $firstClient, $firstServer);
+        requestCacheClose($secondConnection, $secondClient, $secondServer);
+    }
+});
+
 it('caches an HTTP request only while it stays within the cache size limit', function () {
     RequestCacheHttpA::$decodes = 0;
     $exact = requestCacheSizedGet(TcpConnection::MAX_CACHE_STRING_LENGTH);

@@ -481,7 +481,9 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
      */
     public function send(mixed $sendBuffer, bool $raw = false): bool|null
     {
-        if ($this->status === self::STATUS_ENDING || $this->status === self::STATUS_CLOSING || $this->status === self::STATUS_CLOSED) {
+        // A file stream started before close()/end() must still be able to send its remaining chunks.
+        $streaming = ($this->status === self::STATUS_ENDING || $this->status === self::STATUS_CLOSING) && !empty($this->context->streamSending);
+        if (!$streaming && ($this->status === self::STATUS_ENDING || $this->status === self::STATUS_CLOSING || $this->status === self::STATUS_CLOSED)) {
             return false;
         }
 
@@ -497,7 +499,7 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
             }
         }
 
-        if ($this->status !== self::STATUS_ESTABLISHED ||
+        if ((!$streaming && $this->status !== self::STATUS_ESTABLISHED) ||
             ($this->transport === 'ssl' && $this->sslHandshakeCompleted !== true)
         ) {
             if ($this->sendBuffer && $this->bufferIsFull()) {
@@ -906,7 +908,8 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
                 $this->endMaybeShutdownWrite();
             }
             if ($this->status === self::STATUS_CLOSING) {
-                if (!empty($this->context->streamSending)) {
+                // onBufferDrain may have queued the last chunks of a file stream.
+                if (!empty($this->context->streamSending) || $this->sendBuffer !== '') {
                     return;
                 }
                 $this->destroy();

@@ -17,7 +17,11 @@ if (!defined('STDERR')) define('STDERR', fopen('php://stderr', 'w'));
 
 $worker = new Worker('http://127.0.0.1:8080');
 
-$worker->onMessage = function (TcpConnection $connection, Request $request) {
+// Bigger than the 2MB threshold so Http::encode() streams it.
+$bigFile = sprintf('%s/test-http-server-big.bin', sys_get_temp_dir());
+file_put_contents($bigFile, str_repeat('0123456789abcdef', 512 * 1024));
+
+$worker->onMessage = function (TcpConnection $connection, Request $request) use ($bigFile) {
     match ($request->path()) {
         '/' => $connection->send('Hello Chance'),
         '/get' => $connection->send(json_encode($request->get())),
@@ -46,6 +50,9 @@ $worker->onMessage = function (TcpConnection $connection, Request $request) {
             });
         })(),
         '/file' => $connection->send(json_encode($request->file('file'))),
+        '/bigfile-close' => $connection->close((new Response())->withFile($bigFile)),
+        '/bigfile-end' => $connection->end((new Response())->withFile($bigFile)),
+        '/bigfile-range-close' => $connection->close((new Response())->withFile($bigFile, 1, 3 * 1024 * 1024)),
         default => $connection->send(new Response(404, [], '404 not found'))
     };
 };

@@ -424,16 +424,19 @@ class Http
             $extHeader = '';
             $contentType = 'text/html;charset=utf-8';
             foreach ($connection->headers as $name => $value) {
-                if ($name === 'Content-Type') {
-                    $contentType = $value;
+                // Same rule as Response: a name or value with CR/LF would add headers of its own, so skip it.
+                if (strpbrk((string)$name, ":\r\n") !== false) {
                     continue;
                 }
-                if (is_array($value)) {
-                    foreach ($value as $item) {
-                        $extHeader .= "$name: $item\r\n";
+                foreach (is_array($value) ? $value : [$value] as $item) {
+                    if (strpbrk((string)$item, "\r\n") !== false) {
+                        continue;
                     }
-                } else {
-                    $extHeader .= "$name: $value\r\n";
+                    if ($name === 'Content-Type') {
+                        $contentType = $item;
+                        continue;
+                    }
+                    $extHeader .= "$name: $item\r\n";
                 }
             }
             $connection->headers = [];

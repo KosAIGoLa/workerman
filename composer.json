@@ -28,7 +28,9 @@
     "require": {
         "php": ">=8.1",
         "ext-json": "*",
-        "workerman/coroutine": "^1.1 || dev-main"
+        "workerman/coroutine": "^1.1 || dev-main",
+        "symfony/polyfill-io-poll": "^1.41",
+        "symfony/polyfill-time": "^1.42"
     },
     "suggest": {
         "ext-event": "For better performance. "

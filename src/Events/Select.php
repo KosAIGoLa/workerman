@@ -28,28 +28,28 @@ use const DIRECTORY_SEPARATOR;
 /**
  * select eventloop
  */
-final class Select implements EventInterface
+class Select implements EventInterface
 {
     /**
      * Running.
      *
      * @var bool
      */
-    private bool $running = true;
+    protected bool $running = true;
 
     /**
      * All listeners for read/write event.
      *
      * @var array<int, callable>
      */
-    private array $readEvents = [];
+    protected array $readEvents = [];
 
     /**
      * All listeners for read/write event.
      *
      * @var array<int, callable>
      */
-    private array $writeEvents = [];
+    protected array $writeEvents = [];
 
     /**
      * @var array<int, callable>
@@ -61,21 +61,21 @@ final class Select implements EventInterface
      *
      * @var array<int, callable>
      */
-    private array $signalEvents = [];
+    protected array $signalEvents = [];
 
     /**
      * Fds waiting for read event.
      *
      * @var array<int, resource>
      */
-    private array $readFds = [];
+    protected array $readFds = [];
 
     /**
      * Fds waiting for write event.
      *
      * @var array<int, resource>
      */
-    private array $writeFds = [];
+    protected array $writeFds = [];
 
     /**
      * Fds waiting for except event.
@@ -112,14 +112,14 @@ final class Select implements EventInterface
      *
      * @var int
      */
-    private int $selectTimeout = self::MAX_SELECT_TIMOUT_US;
+    protected int $selectTimeout = self::MAX_SELECT_TIMOUT_US;
 
     /**
      * Next run time of the timer.
      *
      * @var float
      */
-    private float $nextTickTime = 0;
+    protected float $nextTickTime = 0;
 
     /**
      * @var ?callable
@@ -435,19 +435,29 @@ final class Select implements EventInterface
                 }
             }
 
-            if ($this->nextTickTime > 0) {
-                if (microtime(true) >= $this->nextTickTime) {
-                    $this->tick();
-                } else {
-                    $this->selectTimeout = (int)(($this->nextTickTime - microtime(true)) * 1000000);
-                }
-            }
+            $this->runTimersAndSignals();
+        }
+    }
 
-            // The $this->signalEvents are empty under Windows, make sure not to call pcntl_signal_dispatch.
-            if ($this->signalEvents) {
-                // Calls signal handlers for pending signals
-                pcntl_signal_dispatch();
+    /**
+     * Run due timers and pending signal handlers.
+     *
+     * @return void
+     */
+    protected function runTimersAndSignals(): void
+    {
+        if ($this->nextTickTime > 0) {
+            if (microtime(true) >= $this->nextTickTime) {
+                $this->tick();
+            } else {
+                $this->selectTimeout = (int)(($this->nextTickTime - microtime(true)) * 1000000);
             }
+        }
+
+        // The $this->signalEvents are empty under Windows, make sure not to call pcntl_signal_dispatch.
+        if ($this->signalEvents) {
+            // Calls signal handlers for pending signals
+            pcntl_signal_dispatch();
         }
     }
 

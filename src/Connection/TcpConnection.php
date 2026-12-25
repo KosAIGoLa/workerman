@@ -808,14 +808,14 @@ class TcpConnection extends ConnectionInterface implements JsonSerializable
                     }
                     // Only Request is cached: other decoders may depend on per-connection state, such as websocket fragments.
                     if ($request instanceof Request && !isset($oneRequestBuffer[static::MAX_CACHE_STRING_LENGTH])) {
-                        ($this->onMessage)($this, $request);
-                        $request = clone $request;
-                        $request->destroy();
-                        $requests[$protocol][$oneRequestBuffer] = $request;
+                        // Cloned before it is handled: what a handler writes into the request, such as the
+                        // client it authenticated, must not reach the next connection sending the same bytes.
+                        $cached = clone $request;
+                        $cached->destroy();
+                        $requests[$protocol][$oneRequestBuffer] = $cached;
                         if (count($requests[$protocol]) > static::MAX_CACHE_SIZE) {
                             unset($requests[$protocol][key($requests[$protocol])]);
                         }
-                        continue;
                     }
                     ($this->onMessage)($this, $request);
                 } catch (Throwable $e) {

@@ -484,7 +484,13 @@ class Http
                 $response->withStatus(206);
             }
             if ($body !== null) {
-                $connection->send($response . $body, true);
+                if ($bodyLen < 262144) {
+                    $connection->send($response . $body, true);
+                    return '';
+                }
+                // From here on joining head and body into one string costs more than a second write.
+                $connection->send((string)$response, true);
+                $connection->send($body, true);
                 return '';
             }
             $handler = fopen($file, 'r');

@@ -26,11 +26,14 @@ use function bin2hex;
 use function clearstatcache;
 use function count;
 use function explode;
-use function file_put_contents;
+use function fclose;
+use function fopen;
+use function fwrite;
 use function is_file;
 use function json_decode;
 use function ltrim;
 use function microtime;
+use function min;
 use function pack;
 use function parse_str;
 use function preg_match;
@@ -655,7 +658,9 @@ class Request implements Stringable
         }
         $contentLinesStr = substr($this->buffer, $sectionStartOffset, $contentLinesEndOffset - $sectionStartOffset);
         $contentLines = explode("\r\n", trim($contentLinesStr . "\r\n"));
-        $boundaryValue = substr($this->buffer, $contentLinesEndOffset + 4, $sectionEndOffset - $contentLinesEndOffset - 4);
+        // The value stays in the buffer: copying it out would hold an uploaded file in memory a second time.
+        $valueOffset = $contentLinesEndOffset + 4;
+        $valueLength = $sectionEndOffset - $valueOffset;
         $uploadKey = false;
         foreach ($contentLines as $contentLine) {
             if (!strpos($contentLine, ': ')) {
@@ -670,15 +675,15 @@ class Request implements Stringable
                         $error = 0;
                         $tmpFile = '';
                         $fileName = $match[1];
-                        $size = strlen($boundaryValue);
+                        $size = $valueLength;
                         $tmpUploadDir = HTTP::uploadTmpDir();
                         if (!$tmpUploadDir) {
                             $error = UPLOAD_ERR_NO_TMP_DIR;
-                        } else if ($boundaryValue === '' && $fileName === '') {
+                        } else if ($valueLength === 0 && $fileName === '') {
                             $error = UPLOAD_ERR_NO_FILE;
                         } else {
                             $tmpFile = tempnam($tmpUploadDir, 'workerman.upload.');
-                            if ($tmpFile === false || false === file_put_contents($tmpFile, $boundaryValue)) {
+                            if ($tmpFile === false || !$this->writeUploadFile($tmpFile, $valueOffset, $valueLength)) {
                                 $error = UPLOAD_ERR_CANT_WRITE;
                             }
                         }
@@ -693,7 +698,7 @@ class Request implements Stringable
                     // Parse $POST.
                     if (preg_match('/name="(.*?)"$/', $value, $match)) {
                         $k = $match[1];
-                        $postEncodeString .= urlencode($k) . "=" . urlencode($boundaryValue) . '&';
+                        $postEncodeString .= urlencode($k) . "=" . urlencode(substr($this->buffer, $valueOffset, $valueLength)) . '&';
                     }
                     return $sectionEndOffset + strlen($boundary) + 2;
                 
@@ -713,6 +718,30 @@ class Request implements Stringable
         $files[] = $file;
 
         return $sectionEndOffset + strlen($boundary) + 2;
+    }
+
+    /**
+     * Write a slice of the request buffer to a file, 1MB at a time.
+     *
+     * @param string $file
+     * @param int $offset
+     * @param int $length
+     * @return bool
+     */
+    protected function writeUploadFile(string $file, int $offset, int $length): bool
+    {
+        $handle = fopen($file, 'w');
+        if ($handle === false) {
+            return false;
+        }
+        for ($end = $offset + $length; $offset < $end; $offset += $written) {
+            $written = fwrite($handle, substr($this->buffer, $offset, min(1048576, $end - $offset)));
+            if (!$written) {
+                fclose($handle);
+                return false;
+            }
+        }
+        return fclose($handle);
     }
 
     /**

@@ -25,7 +25,6 @@ use function base64_encode;
 use function chr;
 use function deflate_add;
 use function deflate_init;
-use function floor;
 use function inflate_add;
 use function inflate_init;
 use function is_scalar;
@@ -90,6 +89,11 @@ class Websocket
      * instead of only after a whole frame has been expanded.
      */
     private const INFLATE_CHUNK_SIZE = 1024;
+
+    /**
+     * Payload bytes unmasked per step. Has to be a multiple of 4, the length of the masking key.
+     */
+    private const UNMASK_CHUNK_SIZE = 65536;
 
     /**
      * Max size of the handshake headers. maxPackageSize only applies to frames, so the header block
@@ -389,15 +393,21 @@ class Websocket
         $len = $secondByte & 127;
         $opcode = $firstByte & 0xf;
 
-        [$masks, $data] = match(true) {
-             $len === 126 => [substr($buffer,  4, 4), substr($buffer, 8)],
-             $len === 127 => [substr($buffer, 10, 4), substr($buffer, 14)],
-             default      => [substr($buffer,  2, 4), substr($buffer, 6)],
+        $dataOffset = match(true) {
+             $len === 126 => 8,
+             $len === 127 => 14,
+             default      => 6,
         };
 
-        $dataLength = strlen($data);
-        $masks = str_repeat($masks, (int)floor($dataLength / 4)) . substr($masks, 0, $dataLength % 4);
-        $decoded = $data ^ $masks;
+        // Unmask in chunks straight from the frame: a copy of the payload plus a mask of the same length
+        // would triple the memory of a large frame. "^" stops at the shorter operand, so the mask may
+        // be longer than the last chunk.
+        $dataLength = strlen($buffer) - $dataOffset;
+        $masks = str_repeat(substr($buffer, $dataOffset - 4, 4), intdiv(min($dataLength, self::UNMASK_CHUNK_SIZE) + 3, 4));
+        $decoded = '';
+        for ($offset = $dataOffset; $offset < $dataOffset + $dataLength; $offset += self::UNMASK_CHUNK_SIZE) {
+            $decoded .= substr($buffer, $offset, self::UNMASK_CHUNK_SIZE) ^ $masks;
+        }
 
         // Control frames may be interleaved with a fragmented message, they carry no message data.
         if ($opcode >= 0x8) {

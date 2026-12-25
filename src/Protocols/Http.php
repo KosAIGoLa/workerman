@@ -32,6 +32,7 @@ use function ftell;
 use function hexdec;
 use function ini_get;
 use function is_array;
+use function is_file;
 use function is_object;
 use function ltrim;
 use function preg_match;
@@ -412,8 +413,24 @@ class Http
             $offset = $response->file['offset'] ?: 0;
             $length = $response->file['length'] ?: 0;
             clearstatcache();
+            // withFile() checked this, but the file may have been removed since.
+            if (!is_file($file)) {
+                $connection->close(new Response(404, [], '<h3>404 Not Found</h3>'));
+                return '';
+            }
             $fileSize = (int)filesize($file);
             $bodyLen = $length > 0 ? $length : $fileSize - $offset;
+            $body = null;
+            if ($bodyLen < 2 * 1024 * 1024) {
+                // Read before the head is built: a range may reach past the end and the file may have been cut,
+                // and a Content-Length larger than what follows leaves the client waiting for the rest.
+                $body = @file_get_contents($file, false, null, $offset, max(0, $bodyLen));
+                if ($body === false) {
+                    $connection->close(new Response(404, [], '<h3>404 Not Found</h3>'));
+                    return '';
+                }
+                $bodyLen = strlen($body);
+            }
             $response->withHeaders([
                 'Content-Length' => $bodyLen,
                 'Accept-Ranges' => 'bytes',
@@ -424,8 +441,8 @@ class Http
                 $response->header('Content-Range', "bytes $offset-$offsetEnd/$fileSize");
                 $response->withStatus(206);
             }
-            if ($bodyLen < 2 * 1024 * 1024) {
-                $connection->send($response . file_get_contents($file, false, null, $offset, $bodyLen), true);
+            if ($body !== null) {
+                $connection->send($response . $body, true);
                 return '';
             }
             $handler = fopen($file, 'r');

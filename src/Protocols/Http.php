@@ -529,6 +529,8 @@ class Http
                     if ($remainSize <= 0) {
                         fclose($handler);
                         $connection->onBufferDrain = null;
+                        // Left set, baseWrite() would never destroy this connection after a later close().
+                        $connection->context->streamSending = false;
                         return;
                     }
                     $size = min($remainSize, $size);
